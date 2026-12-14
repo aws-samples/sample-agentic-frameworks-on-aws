@@ -105,7 +105,10 @@ def resolve_session_file(session_id: str, filename: str) -> Optional[str]:
     if not is_safe_filename(filename):
         return None
     session_dir = os.path.realpath(get_session_downloads_dir(session_id))
-    path = os.path.join(session_dir, filename)
+    # Normalize, then confirm the path is still inside the session folder.
+    path = os.path.normpath(os.path.join(session_dir, filename))
+    if not path.startswith(session_dir + os.sep):
+        return None
     if os.path.islink(path) or not os.path.isfile(path):
         return None
     if os.path.dirname(os.path.realpath(path)) != session_dir:
