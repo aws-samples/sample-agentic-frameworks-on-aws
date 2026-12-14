@@ -6,6 +6,7 @@ import { ChartLine, Copy, Check, Clock, Zap, Download } from "lucide-react";
 import FilePreview from "@/components/FilePreview";
 import { ChartRenderer } from "@/components/ChartRenderer";
 import { Message } from '@/types/chat'; 
+import { apiRequest } from '@/utils/api';
 
 interface MessageComponentProps {
   message: Message;
@@ -122,14 +123,22 @@ const MessageComponentBase: React.FC<MessageComponentProps> = ({ message }) => {
 
   const downloadLinks = extractDownloadLinks(textContent.text);
 
-  const handleDownload = (downloadPath: string, filename: string) => {
-    const fullUrl = `http://localhost:8000${downloadPath}`;
-    const link = document.createElement('a');
-    link.href = fullUrl;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleDownload = async (downloadPath: string, filename: string) => {
+    // Fetch with the session header; the backend only serves this session's files
+    try {
+      const response = await apiRequest(downloadPath.replace(/^\/api/, ''));
+      if (!response.ok) throw new Error(`Download failed: ${response.status}`);
+      const blobUrl = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(blobUrl);
+    } catch (error) {
+      console.error('Error downloading file:', error);
+    }
   };
 
   return (

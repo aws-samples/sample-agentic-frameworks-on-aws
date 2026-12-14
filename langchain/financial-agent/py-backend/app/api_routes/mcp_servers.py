@@ -86,6 +86,10 @@ async def test_mcp_server(request: ServerTestRequest = Body(...)):
     from mcp.client.streamable_http import streamablehttp_client
     import asyncio
     
+    from urllib.parse import urlparse
+    if urlparse(request.hostname).scheme not in ("http", "https"):
+        raise HTTPException(status_code=400, detail="MCP server URL must start with http:// or https://")
+
     try:
         # Test server connection with 5 second timeout
         async with asyncio.timeout(5):

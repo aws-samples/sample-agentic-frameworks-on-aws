@@ -7,6 +7,7 @@ from app.libs.decorators import with_thought_callback, log_thought
 from app.libs.conversation_memory import conversation_memory
 from app.libs.mcp_client_factory import get_mcp_client
 from langgraph.graph import END
+from app.libs.session_security import claim_generated_files
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,10 @@ async def handle_document_generation(state: GraphState) -> GraphState:
         else:
             result = await generate_general_document(word_client, filename, content, title)
         
+        # Move the document this run created into the session's private folder
+        if session_id and isinstance(result, str):
+            claim_generated_files(session_id, [result])
+
         new_state["answer"] = result
         
         # Add to conversation memory

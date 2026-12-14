@@ -6,6 +6,7 @@ from app.libs.utils import create_bedrock_client, prepare_messages_with_binary_d
 from app.libs.decorators import with_thought_callback, log_thought
 from app.libs.conversation_memory import conversation_memory
 from app.libs.mcp_client_factory import create_mcp_clients, MCPClientContext
+from app.libs.session_security import claim_generated_files
 from strands import Agent
 from strands.models.bedrock import BedrockModel
 from langgraph.graph import END
@@ -187,6 +188,10 @@ Consider the conversation context to make the document more relevant and compreh
             else:
                 response_text = "Document generation completed, but no response was returned."
             
+            # Move documents this run created into the session's private folder
+            if tool_results and session_id:
+                claim_generated_files(session_id, tool_results)
+
             # Add tool results with download links to response
             if tool_results:
                 response_text += "\n\n" + "\n".join(tool_results)
