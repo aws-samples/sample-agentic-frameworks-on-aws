@@ -4,9 +4,7 @@ from pydantic import BaseModel
 from app.libs import get_or_create_clients, extract_message_content, process_messages_with_graph, thought_handler, create_workflow_graph, default_region
 from app.libs.conversation_memory import conversation_memory
 from app.libs.prompts import FINANCIAL_SYSTEM_PROMPT
-import time
-import random
-import string
+from app.libs.session_security import issue_session_id, is_valid_session
 import logging
 
 logger = logging.getLogger("router_api")
@@ -27,6 +25,10 @@ async def route_request(request: Request, background_tasks: BackgroundTasks):
     try:
         logger.info("Router API request received - unified workflow")
         
+        # Require a JSON body so other websites cannot send this request from a browser as a "simple" form post.
+        if "application/json" not in request.headers.get("content-type", "").lower():
+            raise HTTPException(status_code=415, detail="Content-Type must be application/json")
+
         data = await request.json()
         messages = data.get("messages", [])
         model = data.get("model", "")
@@ -44,24 +46,16 @@ async def route_request(request: Request, background_tasks: BackgroundTasks):
         clients = get_or_create_clients(region)
         bedrock_agent_client = clients["bedrock_agent_client"]
         
-        if client_session_id:
-            if client_session_id in conversation_memory.conversations:
-                session_id = client_session_id
-                logger.info(f"Reusing session: {session_id}")
-                
-                # Ensure thought handler also has this session registered
-                if client_session_id not in thought_handler.thought_store.queues:
-                    thought_handler.register_session(session_id)
-            else:
-                logger.warning(f"Session {client_session_id} not found, creating new session")
-                random_suffix = ''.join(random.choice(string.ascii_lowercase + string.digits) for _ in range(10))
-                session_id = f"session-{int(time.time())}-{random_suffix}"
-                logger.info(f"Created new session: {session_id}")
+        # Only reuse session IDs that this server issued. Anything else gets a new, unguessable ID.
+        if is_valid_session(client_session_id):
+            session_id = client_session_id
+            logger.info("Reusing existing session")
         else:
-            random_suffix = ''.join(random.choice(string.ascii_lowercase + string.digits) for _ in range(10))
-            session_id = f"session-{int(time.time())}-{random_suffix}"
-            logger.info(f"Created new session: {session_id}")
-        
+            if client_session_id:
+                logger.warning("Unknown session ID supplied, creating new session")
+            session_id = issue_session_id()
+            logger.info("Created new session")
+
         thought_handler.register_session(session_id)
         
         extracted_text = ""
@@ -131,30 +125,21 @@ async def route_request(request: Request, background_tasks: BackgroundTasks):
             raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.post("/session")
+async def create_session():
+    """Issue a new session ID. The frontend sends it in the X-Session-Id header."""
+    session_id = issue_session_id()
+    thought_handler.register_session(session_id)
+    conversation_memory.ensure_session_exists(session_id)
+    return {"session_id": session_id}
+
+
 @router.get("/validate-session/{session_id}")
-async def validate_session(session_id: str, request: Request):
-    """Validate if a session exists and is still active"""
-    try:
-        if session_id in thought_handler.thought_store.queues:
-            logger.info(f"Session validation: {session_id} is valid in thought store")
-            return {"valid": True}
-            
-        try:
-            region = request.query_params.get("region", "us-west-2") 
-            clients = get_or_create_clients(region)
-            bedrock_agent_client = clients["bedrock_agent_client"]
-            
-            response = bedrock_agent_client.get_session(sessionIdentifier=session_id)
-            logger.info(f"Bedrock session {session_id} is valid")
-            return {"valid": True}
-        except Exception as e:
-            logger.warning(f"Bedrock session validation failed: {e}")
-            
-        logger.info(f"Session validation: {session_id} is invalid")
-        return {"valid": False}
-    except Exception as e:
-        logger.error(f"Error validating session: {e}")
-        raise HTTPException(status_code=500, detail=f"Error validating session: {str(e)}")
+async def validate_session(session_id: str):
+    """Validate if a session was issued by this server and is still active"""
+    valid = is_valid_session(session_id)
+    logger.info(f"Session validation: {'valid' if valid else 'invalid'}")
+    return {"valid": valid}
 
 async def process_messages_background(state, model, region, session_id, config):
     try:

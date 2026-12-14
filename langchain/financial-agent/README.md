@@ -21,7 +21,7 @@ The Financial Analysis Agent is an AI-powered assistant designed to handle a wid
 - **Word Document Creation**: Generate professional Word documents with structured formatting
 - **Financial Reports**: Create comprehensive financial analysis reports
 - **Chart Integration**: Embed matplotlib-generated charts and visualizations in documents
-- **Download Management**: Secure file download system with automatic cleanup
+- **Download Management**: Each browser session can list and download only the documents it generated; documents are deleted after 24 hours (set `DOWNLOAD_RETENTION_HOURS` to change this)
 
 ### Advanced AI Architecture
 - **LangGraph + Strands Integration**: Combines LangGraph's workflow management with Strands Agent's tool orchestration
@@ -148,6 +148,24 @@ This command will start both the Next.js frontend and the Python backend servers
 <div align="left"><img src="./public/financial_search.png" width="800" alt="Financial Search" /></div>
 
 <div align="left"><img src="./public/visualization.png" width="800" alt="Visualization" /></div>
+
+## Security
+
+This sample is a **single-user demo that runs on your own machine**. It has no user accounts or sign-in. Do not run it where other people can reach it until you add real authentication.
+
+What the sample does by default:
+
+- **Local-only listeners.** The backend (port 8000) and the MCP servers (ports 8083-8089) listen on `127.0.0.1` only, so other machines cannot connect.
+- **Local browser origins only.** The backend accepts browser requests only from `http://localhost:3000` and `http://127.0.0.1:3000` (CORS), and only for `localhost` / `127.0.0.1` host names. This stops other websites you visit from calling it.
+- **Server-issued sessions.** The backend creates every session ID as a random, unguessable token and rejects IDs it did not create. The frontend sends the ID in the `X-Session-Id` header.
+- **Per-session documents.** Generated documents are stored in a separate folder for each session under `py-backend/downloads/`. `/api/files/list` and `/api/files/download/{filename}` only return the calling session's files. The `/api/mcp-servers` routes also require a valid session.
+- **Automatic cleanup.** Generated documents are deleted after `DOWNLOAD_RETENTION_HOURS` (default 24). Sessions and conversation history are kept in memory only and are cleared when the backend restarts.
+
+A session ID only separates one browser session from another. It does not prove who the user is. Before you deploy this sample for more than one person:
+
+1. Add user authentication in front of every backend route, for example [Amazon Cognito](https://docs.aws.amazon.com/cognito/latest/developerguide/what-is-amazon-cognito.html), with an Application Load Balancer or API Gateway authorizer, or by verifying Cognito JWTs in a FastAPI dependency.
+2. Tie each session, and its documents, to the signed-in user, and check that the user owns the session on every request.
+3. Only then widen access. Set the `CORS_ALLOWED_ORIGINS` and `ALLOWED_HOSTS` environment variables (comma-separated) for your frontend origin and host name. Change the bind address with the `--host` flag in the `server-dev` / `server-start` scripts in `package.json` (or the `HOST` / `PORT` environment variables when running `python -m app.app`).
 
 ## Project Structure
 

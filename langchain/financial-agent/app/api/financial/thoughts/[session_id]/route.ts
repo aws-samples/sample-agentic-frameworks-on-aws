@@ -39,7 +39,6 @@ export async function GET(req: NextRequest, { params }: { params: { session_id: 
       "Connection": "keep-alive",
       "Transfer-Encoding": "chunked",
       "X-Accel-Buffering": "no",
-      "Access-Control-Allow-Origin": "*",
       "Content-Encoding": "identity"
     });
 

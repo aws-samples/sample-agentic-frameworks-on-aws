@@ -6,7 +6,7 @@ botocore
 typing-extensions
 python-dotenv
 langgraph
-mcp
+mcp>=1.10,<2
 yfinance>=0.2.58
 duckduckgo-search
 setuptools

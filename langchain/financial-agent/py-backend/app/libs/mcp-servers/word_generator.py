@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from mcp.server.fastmcp import FastMCP
 import logging
 import argparse
@@ -6,6 +6,7 @@ import os
 import time
 import platform
 import re
+import secrets
 from docx import Document
 from docx.shared import Pt, RGBColor, Inches
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -56,6 +57,34 @@ def check_rate_limit():
 
 class APIError(Exception):
     pass
+
+# New documents are written to a staging folder. The backend moves each one
+# into the private folder of the session that asked for it. Set by app.py;
+# the fallback is py-backend/downloads/.staging.
+STAGING_DIR = os.environ.get("FINANCIAL_AGENT_STAGING_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+    "downloads", ".staging",
+)
+
+def resolve_output_path(filename: str) -> Tuple[str, str]:
+    """
+    Turn a requested file name into a safe, unique path in the staging folder.
+
+    Any directory part of the name is dropped, so a tool call cannot write
+    outside the staging folder. A random suffix keeps names unique and
+    unguessable.
+
+    Returns:
+        Tuple of (full_path, file_name)
+    """
+    base = os.path.splitext(os.path.basename(filename.replace("\\", "/")))[0]
+    base = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_")[:80] or "document"
+    just_filename = f"{base}_{secrets.token_hex(8)}.docx"
+    os.makedirs(STAGING_DIR, exist_ok=True)
+    return os.path.join(STAGING_DIR, just_filename), just_filename
+
+def download_message(prefix: str, just_filename: str) -> str:
+    return f"{prefix} {just_filename} created successfully. Download available at: /api/files/download/{just_filename}"
 
 # Utility functions
 def check_file_writeable(filepath: str):
@@ -232,17 +261,7 @@ async def create_word_document(filename: str, content: str, title: Optional[str]
     check_rate_limit()
     
     try:
-        filename = ensure_docx_extension(filename)
-        
-        # If filename is just a name (no path), save to downloads directory
-        if not os.path.dirname(filename):
-            # Get downloads directory path - go up 4 levels to reach py-backend, then add downloads
-            current_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-            downloads_dir = os.path.join(current_dir, "downloads")
-            os.makedirs(downloads_dir, exist_ok=True)
-            full_path = os.path.join(downloads_dir, filename)
-        else:
-            full_path = filename
+        full_path, just_filename = resolve_output_path(filename)
         
         # Check if file is writeable
         is_writeable, error_message = check_file_writeable(full_path)
@@ -266,8 +285,7 @@ async def create_word_document(filename: str, content: str, title: Optional[str]
         doc.save(full_path)
         
         # Return success message with download info
-        just_filename = os.path.basename(full_path)
-        return f"Document {just_filename} created successfully. Download available at: /api/files/download/{just_filename}"
+        return download_message("Document", just_filename)
     except Exception as e:
         logger.error(f"Error creating document: {str(e)}")
         raise APIError(f"Document creation failed: {str(e)}")
@@ -536,10 +554,10 @@ async def create_table_from_text(filename: str, table_text: str, title: Optional
         title: Optional title to add above the table
     """
     try:
-        filename = ensure_docx_extension(filename)
+        full_path, just_filename = resolve_output_path(filename)
         
         # Check if file is writeable
-        is_writeable, error_message = check_file_writeable(filename)
+        is_writeable, error_message = check_file_writeable(full_path)
         if not is_writeable:
             return f"Cannot create document: {error_message}"
         
@@ -577,8 +595,8 @@ async def create_table_from_text(filename: str, table_text: str, title: Optional
                             run.bold = True
         
         # Save document
-        doc.save(filename)
-        return f"Document with table created successfully at {filename}"
+        doc.save(full_path)
+        return download_message("Document with table", just_filename)
     except Exception as e:
         return f"Error creating table document: {str(e)}"
 
@@ -628,10 +646,10 @@ async def format_financial_report(filename: str, data: Dict[str, Any], title: st
     }
     """
     try:
-        filename = ensure_docx_extension(filename)
+        full_path, just_filename = resolve_output_path(filename)
         
         # Check if file is writeable
-        is_writeable, error_message = check_file_writeable(filename)
+        is_writeable, error_message = check_file_writeable(full_path)
         if not is_writeable:
             return f"Cannot create document: {error_message}"
         
@@ -712,8 +730,8 @@ async def format_financial_report(filename: str, data: Dict[str, Any], title: st
                                 run.bold = True
         
         # Save document
-        doc.save(filename)
-        return f"Financial report created successfully at {filename}"
+        doc.save(full_path)
+        return download_message("Financial report", just_filename)
     except Exception as e:
         return f"Error creating financial report: {str(e)}"
 
@@ -723,6 +741,7 @@ def main():
     
     args = parser.parse_args()
     
+    mcp.settings.host = "127.0.0.1"
     mcp.settings.port = args.port
     logger.info(f"Starting Word Generator server with Streamable HTTP transport on port {args.port}")
     mcp.run(transport='streamable-http')

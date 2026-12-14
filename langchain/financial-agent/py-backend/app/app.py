@@ -1,6 +1,8 @@
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.api_routes import thought_stream, mcp_servers, router, file_download
+from app.libs.session_security import SESSION_HEADER, STAGING_DIR, require_session, cleanup_expired_downloads
 import os
 import logging
 import subprocess
@@ -36,21 +38,37 @@ logger.addFilter(HealthCheckFilter())
 mcp_processes = {}
 workflow_graph = None
 
+def _csv_env(name: str, default: str) -> list:
+    return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
+
+# This sample is a single-user local demo with no user authentication.
+# By default it only listens on the loopback interface and only accepts browser
+# requests from the local frontend. See the "Security" section of the README
+# before changing these settings.
+HOST = os.getenv("HOST", "127.0.0.1")
+PORT = int(os.getenv("PORT", "8000"))
+CORS_ALLOWED_ORIGINS = _csv_env("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
+# Rejects requests whose Host header is not local (protects against DNS rebinding).
+ALLOWED_HOSTS = _csv_env("ALLOWED_HOSTS", "localhost,127.0.0.1")
+
 app = FastAPI(title="Financial Agent API")
 
 # Include API routers
 app.include_router(thought_stream.router, prefix="/api/financial")
-app.include_router(mcp_servers.router, prefix="/api/mcp-servers", tags=["MCP Servers"])
+app.include_router(mcp_servers.router, prefix="/api/mcp-servers", tags=["MCP Servers"],
+                   dependencies=[Depends(require_session)])
 app.include_router(router.router, prefix="/api/router", tags=["Router"])
-app.include_router(file_download.router, prefix="/api/files", tags=["File Downloads"])
+app.include_router(file_download.router, prefix="/api/files", tags=["File Downloads"],
+                   dependencies=[Depends(require_session)])
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=CORS_ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", SESSION_HEADER],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
 @app.get("/health")
 def health_check():
@@ -60,6 +78,7 @@ def health_check():
 async def startup_event():
     global mcp_processes, workflow_graph
     logger.info("Starting application initialization")
+    cleanup_expired_downloads()
 
     # Use dependency inversion to avoid circular imports
     import importlib
@@ -94,6 +113,7 @@ async def startup_event():
             logger.info(f"Starting {server_name} MCP server on port {config['port']}")
             process = subprocess.Popen(
                 [sys.executable, config['path'], "--port", str(config['port'])],
+                env={**os.environ, "FINANCIAL_AGENT_STAGING_DIR": STAGING_DIR},
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -124,4 +144,4 @@ async def shutdown_event():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=HOST, port=PORT)

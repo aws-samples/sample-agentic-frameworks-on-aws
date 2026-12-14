@@ -258,6 +258,7 @@ def main():
     
     args = parser.parse_args()
     
+    mcp.settings.host = "127.0.0.1"
     mcp.settings.port = args.port
     logger.info(f"Starting PDF Generator server with Streamable HTTP transport on port {args.port}")
     mcp.run(transport='streamable-http')

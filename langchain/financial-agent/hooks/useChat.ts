@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { apiRequest } from '@/utils/api';
+import { apiRequest, getApiSessionId, setApiSessionId } from '@/utils/api';
 import { toast } from "@/hooks/use-toast";
 import { readFileAsText, readFileAsBase64, readFileAsPDFText } from "@/utils/fileHandling";
 import type { Message, FileUpload, AnalyzeAPIResponse, APIResponse } from '@/types/chat';
@@ -114,6 +114,11 @@ export const useChat = (selectedModel: string, selectedRegion: string): UseChatR
     validateAndLoadSession();
   }, [selectedRegion]);
   
+  // Send the chat session ID on API requests (file downloads, MCP settings)
+  useEffect(() => {
+    if (sessionId) setApiSessionId(sessionId);
+  }, [sessionId]);
+
   // Effect to track thinking start time
   useEffect(() => {
     if (isThinking) {
@@ -268,7 +273,7 @@ export const useChat = (selectedModel: string, selectedRegion: string): UseChatR
           messages: apiMessages,
           model: selectedModel,
           region: selectedRegion,
-          session_id: sessionId
+          session_id: sessionId ?? getApiSessionId()
         }),
       });
       
@@ -447,6 +452,7 @@ export const useChat = (selectedModel: string, selectedRegion: string): UseChatR
     setIsThinking(false);
     thinkingStartTime.current = null;
     setSessionId(undefined);
+    setApiSessionId(undefined);
         
     if (fileInputRef.current) {
       fileInputRef.current.value = '';

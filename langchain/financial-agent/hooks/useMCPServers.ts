@@ -1,5 +1,5 @@
 "use client";
-import { apiRequest } from '@/utils/api';
+import { sessionApiRequest as apiRequest } from '@/utils/api';
 import { useState, useEffect } from "react";
 
 export interface MCPServer {
